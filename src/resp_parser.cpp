@@ -34,6 +34,9 @@ namespace kv {
                 std::size_t pos = buffer_.find("\r\n", parse_index_);
                 if (pos == std::string::npos) { // Need more bytes
                     if (buffer_.size() - parse_index_ > 64 * 1024) {
+                        if (buffer_[parse_index_] == '*') {
+                            return ParseError{"Protocol error: too big mbulk count string"};
+                        }
                         return ParseError{"Protocol error: too big inline request"};
                     }
                     return std::monostate{}; // Need more bytes
@@ -72,7 +75,7 @@ namespace kv {
                         std::size_t pos = buffer_.find("\r\n", parse_index_);
                         if (pos == std::string::npos) { // Need more bytes
                             if (buffer_.size() - parse_index_ > 64 * 1024) {
-                                return ParseError{"Protocol error: too big inline request"};
+                                return ParseError{"Protocol error: too big bulk count string"};
                             }
                             return std::monostate{};
                         }
