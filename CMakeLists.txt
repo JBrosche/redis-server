@@ -7,8 +7,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_compile_options(-Wall -Wextra -Wpedantic)
 
-add_library(kv_core INTERFACE)
-target_include_directories(kv_core INTERFACE src)
+add_library(kv_core STATIC)
+target_sources(kv_core PRIVATE src/resp_parser.cpp)
+target_include_directories(kv_core PUBLIC src)
 
 add_executable(redis_server src/main.cpp)
 target_link_libraries(redis_server PRIVATE kv_core)
@@ -19,7 +20,7 @@ FetchContent_Declare(googletest
 FetchContent_MakeAvailable(googletest)
 
 enable_testing()
-add_executable(unit_tests tests/sanity_test.cpp)
+add_executable(unit_tests tests/sanity_test.cpp tests/resp_parser_test.cpp)
 target_link_libraries(unit_tests PRIVATE kv_core GTest::gtest_main)
 include(GoogleTest)
 gtest_discover_tests(unit_tests)
