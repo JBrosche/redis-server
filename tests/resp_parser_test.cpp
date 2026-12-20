@@ -4,7 +4,7 @@
 #include <variant>
 
 namespace {
-    // Helpers so each test is short. They live only in this test file.
+    // Helpers so each test is short
     bool isPending(const kv::ParseResult& r) {
         return std::holds_alternative<std::monostate>(r);
     }
