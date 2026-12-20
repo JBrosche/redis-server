@@ -88,7 +88,7 @@ namespace kv {
                             }
                             return std::monostate{};
                         }
-                        if (buffer_[parse_index_] != '$') { // Invalid Bulk Length
+                        if (buffer_[parse_index_] != '$') { // Expected '$'
                             return ParseError{std::string("Protocol error: expected '$', got '") + buffer_[parse_index_] + "'"};
                         }
                         long long length = 0;
@@ -107,7 +107,7 @@ namespace kv {
                     }
                     parsed_data_.emplace_back(buffer_.substr(parse_index_, bulk_length_.value()));
                     parse_index_ += bulk_length_.value() + 2; // Skip the bulk and "\r\n"
-                    bulk_length_ = std:: nullopt;
+                    bulk_length_ = std::nullopt;
                     elements_left_ -= 1;
                 }
                 if (parse_index_ == buffer_.size()) {
