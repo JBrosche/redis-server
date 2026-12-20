@@ -7,10 +7,10 @@ namespace kv {
         buffer += "\r\n";
     }
 
-    void write_error(std::string& buffer, std::string_view str) {
+    void write_error(std::string& buffer, std::string_view msg) {
         std::size_t pos = buffer.size() + 1;
         buffer += "-";
-        buffer += str;
+        buffer += msg;
         for (auto i = buffer.find_first_of("\r\n", pos); i != std::string::npos; i = buffer.find_first_of("\r\n", i + 1)) {
             buffer[i] = ' ';
         }
