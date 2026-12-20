@@ -7,7 +7,7 @@ namespace {
         kv::Command words;
         std::size_t start = 0;
         while (start < line.size()) {
-            std::size_t end = line.find(' ', start);
+            std::size_t end = line.find_first_of(" \t", start);
             if (end == std::string_view::npos) {
                 words.emplace_back(line.substr(start));
                 break;
@@ -31,47 +31,56 @@ namespace kv {
     ParseResult RespParser::next() {
         while(true) {
             if (elements_left_ == 0) {
-                std::size_t pos = buffer_.find("\r\n", parse_index_);
-                if (pos == std::string::npos) { // Need more bytes
-                    if (buffer_.size() - parse_index_ > 64 * 1024) {
-                        if (buffer_[parse_index_] == '*') {
+                if (parse_index_ == buffer_.size()) { // Nothing to look at yet
+                    return std::monostate{};
+                }
+
+                if (buffer_[parse_index_] == '*') { // Multibulk request
+                    std::size_t pos = buffer_.find("\r\n", parse_index_);
+                    if (pos == std::string::npos) { // Need more bytes
+                        if (buffer_.size() - parse_index_ > 64 * 1024) { 
                             return ParseError{"Protocol error: too big mbulk count string"};
                         }
-                        return ParseError{"Protocol error: too big inline request"};
+                        return std::monostate{};
                     }
-                    return std::monostate{}; // Need more bytes
-                }
-                if (buffer_[parse_index_] == '*') { // Multibulk request
                     long long count = 0;
                     auto [ptr, ec] = std::from_chars(buffer_.data() + parse_index_ + 1, buffer_.data() + pos, count);
-                    if (ec != std::errc{} || (ptr != buffer_.data() + pos)){ // Invalid length
-                        return ParseError{"Protocol error: invalid multibulk length"};
-                    }
-                    if (count > INT_MAX) {
+                    if (ec != std::errc{} || ptr != buffer_.data() + pos || count > INT_MAX) { // Invalid count
                         return ParseError{"Protocol error: invalid multibulk length"};
                     }
                     parse_index_ = pos + 2;
-                    if (count <= 0) {
+                    if (count <= 0) { // *0 and *-1 are ignored, like Redis
                         continue;
                     }
                     elements_left_ = static_cast<std::size_t>(count);
                 }
-                else { // Inline request
-                    kv::Command words = split(buffer_.substr(parse_index_, pos - parse_index_));
-                    parse_index_ = pos + 2;
-                    if (words.empty()) { // empty line
+                else { // Inline request: ends in "\r\n" or just "\n"
+                    std::size_t pos = buffer_.find('\n', parse_index_);
+                    if (pos == std::string::npos) { // Need more bytes
+                        if (buffer_.size() - parse_index_ > 64 * 1024) {
+                            return ParseError{"Protocol error: too big inline request"};
+                        }
+                        return std::monostate{};
+                    }
+                    std::size_t line_end = pos;
+                    if (line_end > parse_index_ && buffer_[line_end - 1] == '\r') { // Handle line end
+                        line_end -= 1; // drop the '\r' of "\r\n"
+                    }
+                    Command words = split(std::string_view(buffer_).substr(parse_index_, line_end - parse_index_));
+                    parse_index_ = pos + 1; // just past the '\n'
+                    if (words.empty()) { // empty line is ignored
                         continue;
                     }
-                    if (parse_index_ == buffer_.size()) {
-                    buffer_.clear();
-                    parse_index_ = 0;
-                }
+                    if (parse_index_ == buffer_.size()) { // used all bytes
+                        buffer_.clear();
+                        parse_index_ = 0;
+                    }
                     return words;
                 }
             }
-            else if (elements_left_ > 0) { // IMPLEMENT PART B AND C
+            else if (elements_left_ > 0) { 
                 while (elements_left_ > 0) {
-                    if (!bulk_length_.has_value()) {
+                    if (!bulk_length_.has_value()) { // Parse bulk length
                         std::size_t pos = buffer_.find("\r\n", parse_index_);
                         if (pos == std::string::npos) { // Need more bytes
                             if (buffer_.size() - parse_index_ > 64 * 1024) {
