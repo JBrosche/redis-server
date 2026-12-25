@@ -9,7 +9,7 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 
 add_library(kv_core STATIC)
 target_sources(kv_core PRIVATE src/resp_parser.cpp src/resp_writer.cpp 
-                src/commands.cpp)
+                src/commands.cpp src/server.cpp)
 target_include_directories(kv_core PUBLIC src)
 
 add_executable(redis_server src/main.cpp)

@@ -1,4 +1,7 @@
 #include <iostream>
+#include "server.h"
+
 int main(){
-    std::cout << "redis_server starting on port 6380\n";
+    kv::Server server(6380);
+    server.run();
 }
