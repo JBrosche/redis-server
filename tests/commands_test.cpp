@@ -142,3 +142,57 @@ TEST(Commands, SetUnknownOptionIsSyntaxErrorAndDoesNotSet) {
     EXPECT_EQ(run(db, {"GET", "k"}), "$-1\r\n");
 }
  
+TEST(Commands, DelCountsOnlyRemovedKeys) {
+    kv::Keyspace db;
+    run(db, {"MSET", "a", "1", "b", "2"});
+    EXPECT_EQ(run(db, {"DEL", "a", "b", "nope"}), ":2\r\n");
+    EXPECT_EQ(run(db, {"GET", "a"}), "$-1\r\n");
+    EXPECT_EQ(run(db, {"DEL", "a"}), ":0\r\n");
+}
+ 
+TEST(Commands, DelCountsDuplicateKeyOnce) {
+    kv::Keyspace db;
+    run(db, {"SET", "a", "1"});
+    EXPECT_EQ(run(db, {"DEL", "a", "a"}), ":1\r\n");
+}
+ 
+TEST(Commands, ExistsCountsDuplicateKeyEachTime) {
+    kv::Keyspace db;
+    run(db, {"SET", "a", "1"});
+    EXPECT_EQ(run(db, {"EXISTS", "a", "a", "nope"}), ":2\r\n");
+    EXPECT_EQ(run(db, {"EXISTS", "nope"}), ":0\r\n");
+}
+ 
+TEST(Commands, MgetKeepsOrderWithNullForMissing) {
+    kv::Keyspace db;
+    run(db, {"MSET", "a", "1", "c", "3"});
+    EXPECT_EQ(run(db, {"MGET", "a", "b", "c"}), "*3\r\n$1\r\n1\r\n$-1\r\n$1\r\n3\r\n");
+}
+ 
+TEST(Commands, MsetSetsAllPairs) {
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"MSET", "a", "1", "b", "2"}), "+OK\r\n");
+    EXPECT_EQ(run(db, {"MGET", "a", "b"}), "*2\r\n$1\r\n1\r\n$1\r\n2\r\n");
+}
+ 
+TEST(Commands, MsetDuplicateKeyLastValueWins) {
+    kv::Keyspace db;
+    run(db, {"MSET", "a", "1", "a", "2"});
+    EXPECT_EQ(run(db, {"GET", "a"}), "$1\r\n2\r\n");
+}
+ 
+TEST(Commands, MsetMissingValueSetsNothing) {
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"MSET", "a", "1", "b"}), "-ERR wrong number of arguments for 'mset' command\r\n");
+    EXPECT_EQ(run(db, {"EXISTS", "a", "b"}), ":0\r\n");
+}
+ 
+TEST(Commands, MultiKeyCommandsWrongNumberOfArgs) {
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"DEL"}), "-ERR wrong number of arguments for 'del' command\r\n");
+    EXPECT_EQ(run(db, {"EXISTS"}), "-ERR wrong number of arguments for 'exists' command\r\n");
+    EXPECT_EQ(run(db, {"MGET"}), "-ERR wrong number of arguments for 'mget' command\r\n");
+    EXPECT_EQ(run(db, {"MSET"}), "-ERR wrong number of arguments for 'mset' command\r\n");
+    EXPECT_EQ(run(db, {"MSET", "a"}), "-ERR wrong number of arguments for 'mset' command\r\n");
+}
+ 

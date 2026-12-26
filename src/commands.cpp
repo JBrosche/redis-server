@@ -3,6 +3,7 @@
 #include "keyspace.h"
 #include <cctype>
 #include <algorithm>
+#include <vector>
 
 namespace kv {
 
@@ -49,6 +50,62 @@ namespace kv {
             }
         }
 
+        void handle_del(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() < 2) {
+                write_error(out, "ERR wrong number of arguments for 'del' command");
+            } else {
+                // count occurences
+                std::int64_t count = 0;
+                for (std::size_t i = 1; i < cmd.size(); ++i) {
+                    if (db.del(cmd[i])) {
+                        count++;
+                    }
+                }
+                write_integer(out, count);
+            }
+        }
+
+        void handle_exists(const Command& cmd, const Keyspace& db, std::string& out) { 
+            if (cmd.size() < 2) {
+                write_error(out, "ERR wrong number of arguments for 'exists' command");
+            } else {
+                // count occurrences
+                std::int64_t count = 0;
+                for (std::size_t i = 1; i < cmd.size(); ++i) {
+                    if (db.get(cmd[i])) {
+                        count++;
+                    }
+                }
+                write_integer(out, count);
+            }
+        }
+
+        void handle_mget(const Command& cmd, const Keyspace& db, std::string& out) {
+            if (cmd.size() < 2) {
+                write_error(out, "ERR wrong number of arguments for 'mget' command");
+            } else {
+                write_array_header(out, cmd.size() - 1);
+                for (std::size_t i = 1; i < cmd.size(); ++i) {
+                    if (const std::string* val = db.get(cmd[i])) {
+                        write_bulk_string(out, *val);
+                    } else {
+                        write_null(out); // write null if val doesn't exist like Redis
+                    }
+                }
+            }
+        }
+
+        void handle_mset(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() < 3 || cmd.size() % 2 == 0) {
+                write_error(out, "ERR wrong number of arguments for 'mset' command");
+            } else {
+                for (std::size_t i = 1; i < cmd.size() - 1; i += 2) {
+                    db.set(cmd[i], cmd[i + 1]);
+                }
+                write_simple_string(out, "OK");
+            }
+        }
+
         void handle_unknown_command(const Command& cmd, std::string& out) {
             std::string args = "";
             for (std::size_t i = 1; i < cmd.size() && args.size() < 128; ++i) {
@@ -74,6 +131,14 @@ namespace kv {
             handle_get(cmd, db, out);
         } else if (upper_command_name == "SET") {
             handle_set(cmd, db, out);
+        } else if (upper_command_name == "DEL") {
+            handle_del(cmd, db, out);
+        } else if (upper_command_name == "EXISTS") {
+            handle_exists(cmd, db, out);
+        } else if (upper_command_name == "MSET") {
+            handle_mset(cmd, db, out);
+        } else if (upper_command_name == "MGET") {
+            handle_mget(cmd, db, out);
         } else {
             handle_unknown_command(cmd, out);
         }

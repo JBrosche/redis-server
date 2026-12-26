@@ -10,6 +10,8 @@ namespace kv {
 
             void set(const std::string& key, std::string value);
 
+            bool del(const std::string& key);
+
         private:
             struct Entry {
                 std::string value;

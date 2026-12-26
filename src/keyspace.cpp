@@ -14,4 +14,12 @@ namespace kv {
     void Keyspace::set(const std::string& key, std::string value) {
         entries_[key].value = std::move(value);
     }
+
+    bool Keyspace::del(const std::string& key) {
+        if (auto it = entries_.find(key); it != entries_.end()) {
+            entries_.erase(it);
+            return true;
+        }
+        return false;
+    }
 }

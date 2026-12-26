@@ -37,3 +37,18 @@ TEST(Keyspace, SetEmpty) {
     ASSERT_NE(result, nullptr);
     EXPECT_EQ(*result, "");
 }
+
+TEST(Keyspace, DeleteExisting) {
+    kv::Keyspace db;
+    db.set("age", "23");
+
+    EXPECT_TRUE(db.del("age"));
+    EXPECT_EQ(db.get("age"), nullptr);
+}
+
+TEST(Keyspace, DeleteMissing) {
+    kv::Keyspace db;
+
+    EXPECT_FALSE(db.del("age"));
+    EXPECT_EQ(db.get("age"), nullptr);
+}
