@@ -1,0 +1,20 @@
+#pragma once
+#include <string>
+#include <unordered_map>
+
+namespace kv {
+    class Keyspace {
+        public:
+            // returns nullptr if key is missing
+            const std::string* get(const std::string& key) const; 
+
+            void set(const std::string& key, std::string value);
+
+        private:
+            struct Entry {
+                std::string value;
+            };
+
+            std::unordered_map<std::string, Entry> entries_;
+    };
+}
