@@ -3,7 +3,7 @@
 #include "keyspace.h"
 #include <cctype>
 #include <algorithm>
-#include <vector>
+#include <cstdint>
 #include <optional>
 #include <charconv>
 
@@ -71,6 +71,7 @@ namespace kv {
             const std::string* old = db.get(cmd[1]);
             const bool exists = old != nullptr;
 
+            // Run before db.set
             if (get) {
                 if (old) {
                     write_bulk_string(out, *old);
@@ -96,7 +97,7 @@ namespace kv {
             if (cmd.size() < 2) {
                 write_error(out, "ERR wrong number of arguments for 'del' command");
             } else {
-                // count occurences
+                // count occurrences
                 std::int64_t count = 0;
                 for (std::size_t i = 1; i < cmd.size(); ++i) {
                     if (db.del(cmd[i])) {

@@ -1,7 +1,6 @@
+#include "keyspace.h"
 #include <gtest/gtest.h>
-#include <keyspace.h>
 #include <string>
-#include <unordered_map>
 
 TEST(Keyspace, SetThenGetReturnsValue) {
     kv::Keyspace db;
