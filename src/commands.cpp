@@ -4,6 +4,8 @@
 #include <cctype>
 #include <algorithm>
 #include <vector>
+#include <optional>
+#include <charconv>
 
 namespace kv {
 
@@ -106,6 +108,47 @@ namespace kv {
             }
         }
 
+        // parses s as Redis does with no spaces, leading zeroes, or '+'
+        std::optional<std::int64_t> parse_int(const std::string& s) {
+            std::int64_t number = 0;
+            auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), number);
+
+            if (ec == std::errc() && ptr == s.data() + s.size() && std::to_string(number) == s) {
+                return number;
+            }
+            return std::nullopt;
+        }
+
+        // increment or decrement, delta is either -1 or 1
+        void handle_incr_decr(const Command& cmd, Keyspace& db, std::string& out, std::int64_t delta) {
+            if (cmd.size() != 2) {
+                std::string lower_command_name = (delta > 0) ? "incr" : "decr";
+                write_error(out, "ERR wrong number of arguments for '" + lower_command_name + "' command");
+                return;
+            }
+
+            std::int64_t value = 0; // missing key is 0
+            if (const std::string* res = db.get(cmd[1])) {
+                auto parsed = parse_int(*res);
+                if (!parsed) {
+                    write_error(out, "ERR value is not an integer or out of range");
+                    return;
+                }
+                value = *parsed;
+            }
+
+            // Check for overflow
+            if ((delta > 0 && value > INT64_MAX - delta) ||
+                (delta < 0 && value < INT64_MIN - delta)) {
+                    write_error(out, "ERR increment or decrement would overflow");
+                    return;
+            }
+
+            value += delta;
+            db.set(cmd[1], std::to_string(value));
+            write_integer(out, value);
+        }
+
         void handle_unknown_command(const Command& cmd, std::string& out) {
             std::string args = "";
             for (std::size_t i = 1; i < cmd.size() && args.size() < 128; ++i) {
@@ -139,6 +182,10 @@ namespace kv {
             handle_mset(cmd, db, out);
         } else if (upper_command_name == "MGET") {
             handle_mget(cmd, db, out);
+        } else if (upper_command_name == "INCR") {
+            handle_incr_decr(cmd, db, out, 1);
+        } else if (upper_command_name == "DECR") {
+            handle_incr_decr(cmd, db, out, -1);
         } else {
             handle_unknown_command(cmd, out);
         }
