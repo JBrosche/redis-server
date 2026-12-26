@@ -189,7 +189,7 @@ namespace kv {
         while (true) {
             ParseResult res = client.parser.next();
             if (auto* cmd = std::get_if<Command>(&res)) {
-                handle_command(*cmd, client.out);
+                handle_command(*cmd, db_, client.out);
             } else if (auto* err = std::get_if<ParseError>(&res)) {
                 // reply with error then close
                 write_error(client.out, "ERR " + err->message);

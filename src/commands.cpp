@@ -1,11 +1,21 @@
 #include "commands.h"
 #include "resp_writer.h"
+#include "keyspace.h"
 #include <cctype>
 #include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <charconv>
 
 namespace kv {
 
     namespace {
+
+        std::string to_upper(std::string s) {
+            std::transform(s.begin(), s.end(), s.begin(), 
+                        [](unsigned char c) { return std::toupper(c); });
+            return s;
+        }
 
         void handle_ping(const Command& cmd, std::string& out) {
             if (cmd.size() == 1) {
@@ -25,6 +35,161 @@ namespace kv {
             }
         }
 
+        void handle_get(const Command& cmd, const Keyspace& db, std::string& out) {
+            if (cmd.size() != 2) {
+                write_error(out, "ERR wrong number of arguments for 'get' command");
+            } else {
+                if(const std::string* res = db.get(cmd[1])) {
+                    write_bulk_string(out, *res);
+                } else {
+                    write_null(out);
+                }
+            }
+        }
+
+        void handle_set(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() < 3) {
+                write_error(out, "ERR wrong number of arguments for 'set' command");
+                return;
+            }
+
+            bool nx = false, xx = false, get = false;
+            for (std::size_t i = 3; i < cmd.size(); ++i) {
+                const std::string com = to_upper(cmd[i]);
+                if (com == "NX" && !xx) {
+                    nx = true;
+                } else if (com == "XX" && !nx) {
+                    xx = true;
+                } else if (com == "GET") {
+                    get = true;
+                } else {
+                    write_error(out, "ERR syntax error");
+                    return;
+                }
+            }
+            
+            const std::string* old = db.get(cmd[1]);
+            const bool exists = old != nullptr;
+
+            // Run before db.set
+            if (get) {
+                if (old) {
+                    write_bulk_string(out, *old);
+                } else {
+                    write_null(out);
+                }
+            }
+
+            if ((nx && exists) || (xx && !exists)) {
+                if (!get) {
+                    write_null(out);
+                }
+                return;
+            }
+
+            db.set(cmd[1], cmd[2]);
+            if (!get) {
+                write_simple_string(out, "OK");
+            }
+        }
+
+        void handle_del(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() < 2) {
+                write_error(out, "ERR wrong number of arguments for 'del' command");
+            } else {
+                // count occurrences
+                std::int64_t count = 0;
+                for (std::size_t i = 1; i < cmd.size(); ++i) {
+                    if (db.del(cmd[i])) {
+                        count++;
+                    }
+                }
+                write_integer(out, count);
+            }
+        }
+
+        void handle_exists(const Command& cmd, const Keyspace& db, std::string& out) { 
+            if (cmd.size() < 2) {
+                write_error(out, "ERR wrong number of arguments for 'exists' command");
+            } else {
+                // count occurrences
+                std::int64_t count = 0;
+                for (std::size_t i = 1; i < cmd.size(); ++i) {
+                    if (db.get(cmd[i])) {
+                        count++;
+                    }
+                }
+                write_integer(out, count);
+            }
+        }
+
+        void handle_mget(const Command& cmd, const Keyspace& db, std::string& out) {
+            if (cmd.size() < 2) {
+                write_error(out, "ERR wrong number of arguments for 'mget' command");
+            } else {
+                write_array_header(out, cmd.size() - 1);
+                for (std::size_t i = 1; i < cmd.size(); ++i) {
+                    if (const std::string* val = db.get(cmd[i])) {
+                        write_bulk_string(out, *val);
+                    } else {
+                        write_null(out); // write null if val doesn't exist like Redis
+                    }
+                }
+            }
+        }
+
+        void handle_mset(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() < 3 || cmd.size() % 2 == 0) {
+                write_error(out, "ERR wrong number of arguments for 'mset' command");
+            } else {
+                for (std::size_t i = 1; i < cmd.size() - 1; i += 2) {
+                    db.set(cmd[i], cmd[i + 1]);
+                }
+                write_simple_string(out, "OK");
+            }
+        }
+
+        // parses s as Redis does with no spaces, leading zeroes, or '+'
+        std::optional<std::int64_t> parse_int(const std::string& s) {
+            std::int64_t number = 0;
+            auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), number);
+
+            if (ec == std::errc() && ptr == s.data() + s.size() && std::to_string(number) == s) {
+                return number;
+            }
+            return std::nullopt;
+        }
+
+        // increment or decrement, delta is either -1 or 1
+        void handle_incr_decr(const Command& cmd, Keyspace& db, std::string& out, std::int64_t delta) {
+            if (cmd.size() != 2) {
+                std::string lower_command_name = (delta > 0) ? "incr" : "decr";
+                write_error(out, "ERR wrong number of arguments for '" + lower_command_name + "' command");
+                return;
+            }
+
+            std::int64_t value = 0; // missing key is 0
+            if (const std::string* res = db.get(cmd[1])) {
+                auto parsed = parse_int(*res);
+                if (!parsed) {
+                    write_error(out, "ERR value is not an integer or out of range");
+                    return;
+                }
+                value = *parsed;
+            }
+
+            // Check for overflow
+            if ((delta > 0 && value > INT64_MAX - delta) ||
+                (delta < 0 && value < INT64_MIN - delta)) {
+                    write_error(out, "ERR increment or decrement would overflow");
+                    return;
+            }
+
+            value += delta;
+            db.set(cmd[1], std::to_string(value));
+            write_integer(out, value);
+        }
+
         void handle_unknown_command(const Command& cmd, std::string& out) {
             std::string args = "";
             for (std::size_t i = 1; i < cmd.size() && args.size() < 128; ++i) {
@@ -37,15 +202,28 @@ namespace kv {
         }
     }
 
-    void handle_command(const Command& cmd, std::string& out) {
-        const auto& command_name = cmd[0];
-        std::string upper_command_name = command_name;
-        std::transform(upper_command_name.begin(), upper_command_name.end(), upper_command_name.begin(), 
-                        [](unsigned char c) { return std::toupper(c); });
+    void handle_command(const Command& cmd, Keyspace& db, std::string& out) {
+        const std::string upper_command_name = to_upper(cmd[0]);
         if (upper_command_name == "PING") {
             handle_ping(cmd, out);
         } else if (upper_command_name == "ECHO") {
             handle_echo(cmd, out);
+        } else if (upper_command_name == "GET") {
+            handle_get(cmd, db, out);
+        } else if (upper_command_name == "SET") {
+            handle_set(cmd, db, out);
+        } else if (upper_command_name == "DEL") {
+            handle_del(cmd, db, out);
+        } else if (upper_command_name == "EXISTS") {
+            handle_exists(cmd, db, out);
+        } else if (upper_command_name == "MSET") {
+            handle_mset(cmd, db, out);
+        } else if (upper_command_name == "MGET") {
+            handle_mget(cmd, db, out);
+        } else if (upper_command_name == "INCR") {
+            handle_incr_decr(cmd, db, out, 1);
+        } else if (upper_command_name == "DECR") {
+            handle_incr_decr(cmd, db, out, -1);
         } else {
             handle_unknown_command(cmd, out);
         }
