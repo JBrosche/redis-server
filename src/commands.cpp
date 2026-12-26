@@ -1,5 +1,6 @@
 #include "commands.h"
 #include "resp_writer.h"
+#include "keyspace.h"
 #include <cctype>
 #include <algorithm>
 
@@ -25,6 +26,29 @@ namespace kv {
             }
         }
 
+        void handle_get(const Command& cmd, const Keyspace& db, std::string& out) {
+            if (cmd.size() != 2) {
+                write_error(out, "ERR wrong number of arguments for 'get' command");
+            } else {
+                if(const std::string* res = db.get(cmd[1])) {
+                    write_bulk_string(out, *res);
+                } else {
+                    write_null(out);
+                }
+            }
+        }
+
+        void handle_set(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() < 3) {
+                write_error(out, "ERR wrong number of arguments for 'set' command");
+            } else if (cmd.size() > 3) {
+                write_error(out, "ERR syntax error");
+            } else {
+                db.set(cmd[1], cmd[2]);
+                write_simple_string(out, "OK");
+            }
+        }
+
         void handle_unknown_command(const Command& cmd, std::string& out) {
             std::string args = "";
             for (std::size_t i = 1; i < cmd.size() && args.size() < 128; ++i) {
@@ -37,7 +61,7 @@ namespace kv {
         }
     }
 
-    void handle_command(const Command& cmd, std::string& out) {
+    void handle_command(const Command& cmd, Keyspace& db, std::string& out) {
         const auto& command_name = cmd[0];
         std::string upper_command_name = command_name;
         std::transform(upper_command_name.begin(), upper_command_name.end(), upper_command_name.begin(), 
@@ -46,6 +70,10 @@ namespace kv {
             handle_ping(cmd, out);
         } else if (upper_command_name == "ECHO") {
             handle_echo(cmd, out);
+        } else if (upper_command_name == "GET") {
+            handle_get(cmd, db, out);
+        } else if (upper_command_name == "SET") {
+            handle_set(cmd, db, out);
         } else {
             handle_unknown_command(cmd, out);
         }

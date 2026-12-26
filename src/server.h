@@ -1,5 +1,6 @@
 #pragma once
 #include "resp_parser.h"
+#include "keyspace.h"
 #include <cstdint>
 #include <cstddef>
 #include <string>
@@ -37,5 +38,6 @@ namespace kv {
             int listen_fd_ = -1;
             int epoll_fd_ = -1;
             std::unordered_map<int, Client> clients_;
+            Keyspace db_;
     };
 }

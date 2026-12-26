@@ -1,79 +1,144 @@
 #include <gtest/gtest.h>
 #include "commands.h"
+#include "keyspace.h"
 #include <string>
-
+ 
+namespace {
+    // Runs one command and returns the raw RESP reply
+    std::string run(kv::Keyspace& db, const kv::Command& cmd) {
+        std::string out;
+        kv::handle_command(cmd, db, out);
+        return out;
+    }
+}
+ 
 TEST(Commands, PingPong) {
-    std::string out;
-    kv::handle_command({"PING"}, out);
-    EXPECT_EQ(out, "+PONG\r\n");
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"PING"}), "+PONG\r\n");
 }
-
+ 
 TEST(Commands, PingMixedCase) {
-    std::string out;
-    kv::handle_command({"PinG"}, out);
-    EXPECT_EQ(out, "+PONG\r\n");
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"PinG"}), "+PONG\r\n");
 }
-
+ 
 TEST(Commands, PingAppend) {
+    kv::Keyspace db;
     std::string out = "x";
-    kv::handle_command({"PING"}, out);
+    kv::handle_command({"PING"}, db, out);
     EXPECT_EQ(out, "x+PONG\r\n");
 }
-
+ 
 TEST(Commands, PingWithArgReturnsBulkString) {
-    std::string out;
-    kv::handle_command({"ping", "hello"}, out);
-    EXPECT_EQ(out, "$5\r\nhello\r\n");
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"ping", "hello"}), "$5\r\nhello\r\n");
 }
-
+ 
 TEST(Commands, PingError) {
-    std::string out;
-    kv::handle_command({"PING", "hello", "world"}, out);
-    EXPECT_EQ(out, "-ERR wrong number of arguments for 'ping' command\r\n");
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"PING", "hello", "world"}), "-ERR wrong number of arguments for 'ping' command\r\n");
 }
-
+ 
 TEST(Commands, EchoErrorTooManyArgs) {
-    std::string out;
-    kv::handle_command({"ECHO", "hello", "world"}, out);
-    EXPECT_EQ(out, "-ERR wrong number of arguments for 'echo' command\r\n");
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"ECHO", "hello", "world"}), "-ERR wrong number of arguments for 'echo' command\r\n");
 }
-
+ 
 TEST(Commands, EchoErrorNoArgs) {
-    std::string out;
-    kv::handle_command({"ECHO"}, out);
-    EXPECT_EQ(out, "-ERR wrong number of arguments for 'echo' command\r\n");
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"ECHO"}), "-ERR wrong number of arguments for 'echo' command\r\n");
 }
-
+ 
 TEST(Commands, EchoWithSpace) {
-    std::string out;
-    kv::handle_command({"ECHO", "hello world"}, out);
-    EXPECT_EQ(out, "$11\r\nhello world\r\n");
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"ECHO", "hello world"}), "$11\r\nhello world\r\n");
 }
-
+ 
 TEST(Commands, UnknownCommandNoArgs) {
-    std::string out;
-    kv::handle_command({"wrong"}, out);
-    EXPECT_EQ(out, "-ERR unknown command 'wrong', with args beginning with: \r\n");
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"wrong"}), "-ERR unknown command 'wrong', with args beginning with: \r\n");
 }
-
+ 
 TEST(Commands, UnknownCommandWithArgs) {
-    std::string out;
-    kv::handle_command({"wrong", "a", "b"}, out);
-    EXPECT_EQ(out, "-ERR unknown command 'wrong', with args beginning with: 'a' 'b' \r\n");
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"wrong", "a", "b"}), "-ERR unknown command 'wrong', with args beginning with: 'a' 'b' \r\n");
 }
-
+ 
 TEST(Commands, UnknownCommandTruncatesLongArg) {
-    std::string out;
-    kv::handle_command({"FOO", std::string(200, 'a'), "b"}, out);
+    kv::Keyspace db;
     // First arg is cut to 128 chars; args is now 132 long, so "b" is dropped.
-    EXPECT_EQ(out, "-ERR unknown command 'FOO', with args beginning with: '" +
+    EXPECT_EQ(run(db, {"FOO", std::string(200, 'a'), "b"}), "-ERR unknown command 'FOO', with args beginning with: '" +
                    std::string(128, 'a') + "' \r\n");
 }
-
+ 
 TEST(Commands, UnknownCommandTruncatesLaterArgToRemainingRoom) {
-    std::string out;
-    kv::handle_command({"FOO", "x", std::string(200, 'b'), "c"}, out);
+    kv::Keyspace db;
     // After "'x' " (4 chars), only 124 chars are left for the second arg.
-    EXPECT_EQ(out, "-ERR unknown command 'FOO', with args beginning with: 'x' '" +
+    EXPECT_EQ(run(db, {"FOO", "x", std::string(200, 'b'), "c"}), "-ERR unknown command 'FOO', with args beginning with: 'x' '" +
                    std::string(124, 'b') + "' \r\n");
 }
+ 
+TEST(Commands, GetMissingKeyReturnsNull) {
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"GET", "nope"}), "$-1\r\n");
+}
+ 
+TEST(Commands, SetThenGet) {
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"SET", "name", "josef"}), "+OK\r\n");
+    EXPECT_EQ(run(db, {"GET", "name"}), "$5\r\njosef\r\n");
+}
+ 
+TEST(Commands, SetGetMixedCase) {
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"sEt", "name", "josef"}), "+OK\r\n");
+    EXPECT_EQ(run(db, {"get", "name"}), "$5\r\njosef\r\n");
+}
+ 
+TEST(Commands, KeysAreCaseSensitive) {
+    kv::Keyspace db;
+    run(db, {"SET", "name", "josef"});
+    EXPECT_EQ(run(db, {"GET", "NAME"}), "$-1\r\n");
+}
+ 
+TEST(Commands, SetOverwritesOldValue) {
+    kv::Keyspace db;
+    run(db, {"SET", "age", "22"});
+    EXPECT_EQ(run(db, {"SET", "age", "23"}), "+OK\r\n");
+    EXPECT_EQ(run(db, {"GET", "age"}), "$2\r\n23\r\n");
+}
+ 
+TEST(Commands, SetEmptyValueIsNotNull) {
+    kv::Keyspace db;
+    run(db, {"SET", "k", ""});
+    EXPECT_EQ(run(db, {"GET", "k"}), "$0\r\n\r\n");
+}
+ 
+TEST(Commands, SetGetBinarySafe) {
+    kv::Keyspace db;
+    // The explicit length keeps the zero byte in the middle
+    const std::string value("a\r\n\0b", 5);
+    run(db, {"SET", "k", value});
+    EXPECT_EQ(run(db, {"GET", "k"}), "$5\r\n" + value + "\r\n");
+}
+ 
+TEST(Commands, GetWrongNumberOfArgs) {
+    kv::Keyspace db;
+    const std::string error = "-ERR wrong number of arguments for 'get' command\r\n";
+    EXPECT_EQ(run(db, {"GET"}), error);
+    EXPECT_EQ(run(db, {"GET", "a", "b"}), error);
+}
+ 
+TEST(Commands, SetWrongNumberOfArgs) {
+    kv::Keyspace db;
+    const std::string error = "-ERR wrong number of arguments for 'set' command\r\n";
+    EXPECT_EQ(run(db, {"SET"}), error);
+    EXPECT_EQ(run(db, {"SET", "k"}), error);
+}
+ 
+TEST(Commands, SetUnknownOptionIsSyntaxErrorAndDoesNotSet) {
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"SET", "k", "v", "junk"}), "-ERR syntax error\r\n");
+    EXPECT_EQ(run(db, {"GET", "k"}), "$-1\r\n");
+}
+ 
