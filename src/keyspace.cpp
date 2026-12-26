@@ -17,6 +17,10 @@ namespace kv {
         now_ms_ = now_ms;
     }
 
+    std::int64_t Keyspace::now_ms() const {
+        return now_ms_;
+    }
+
     bool Keyspace::del(const std::string& key) {
         remove_if_expired(key); // returns false if key already expired
 

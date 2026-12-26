@@ -186,8 +186,54 @@ namespace kv {
             }
 
             value += delta;
-            db.set(cmd[1], std::to_string(value));
+            db.update(cmd[1], std::to_string(value));
             write_integer(out, value);
+        }
+
+        void handle_ttl(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() != 2) {
+                write_error(out, "ERR wrong number of arguments for 'ttl' command");
+                return;
+            }
+            if (!db.get(cmd[1])) { // key missing
+                write_integer(out, -2);
+                return;
+            }
+            auto deadline = db.expires_at(cmd[1]); 
+            if (!deadline) { // no timeout
+                write_integer(out, -1);
+                return;
+            }
+            auto ttl = (*deadline - db.now_ms() + 500) / 1000;
+            write_integer(out, ttl);
+        }
+
+        void handle_expire(const Command& cmd, Keyspace& db, std::string& out) {
+             if (cmd.size() != 3) {
+                write_error(out, "ERR wrong number of arguments for 'expire' command");
+                return;
+            }
+
+            auto seconds = parse_int(cmd[2]);
+            if (!seconds) {
+                write_error(out, "ERR value is not an integer or out of range");
+                return;
+            }
+
+            // check seconds to ms
+            if (*seconds > INT64_MAX / 1000 || *seconds < INT64_MIN / 1000) {
+                write_error(out, "ERR invalid expire time in 'expire' command");
+                return;
+            }
+            const std::int64_t ms = *seconds * 1000;
+
+            if (ms > INT64_MAX - db.now_ms()) {
+                write_error(out, "ERR invalid expire time in 'expire' command");
+                return;
+            }
+            const std::int64_t deadline = ms + db.now_ms();
+
+            write_integer(out, db.expire_at(cmd[1], deadline) ? 1 : 0);
         }
 
         void handle_unknown_command(const Command& cmd, std::string& out) {
@@ -224,6 +270,10 @@ namespace kv {
             handle_incr_decr(cmd, db, out, 1);
         } else if (upper_command_name == "DECR") {
             handle_incr_decr(cmd, db, out, -1);
+        } else if (upper_command_name == "TTL") {
+            handle_ttl(cmd, db, out);
+        } else if (upper_command_name == "EXPIRE") {
+            handle_expire(cmd,db, out);
         } else {
             handle_unknown_command(cmd, out);
         }

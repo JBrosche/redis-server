@@ -13,6 +13,7 @@
 #include <string_view>
 #include <sys/epoll.h>
 #include <fcntl.h>
+#include <chrono>
 
 namespace kv {
     namespace {
@@ -22,6 +23,12 @@ namespace kv {
                 return false;
             }
             return fcntl(fd, F_SETFL, flags | O_NONBLOCK) != -1;
+        }
+
+        // current Unix time in ms
+        std::int64_t unix_time_ms() {
+            using namespace std::chrono;
+            return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
         }
     }
 
@@ -189,6 +196,7 @@ namespace kv {
         while (true) {
             ParseResult res = client.parser.next();
             if (auto* cmd = std::get_if<Command>(&res)) {
+                db_.set_time(unix_time_ms());
                 handle_command(*cmd, db_, client.out);
             } else if (auto* err = std::get_if<ParseError>(&res)) {
                 // reply with error then close

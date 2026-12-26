@@ -23,6 +23,8 @@ namespace kv {
 
             std::optional<std::int64_t> expires_at(const std::string& key);
 
+            std::int64_t now_ms() const;
+
         private:
             struct Entry {
                 std::string value;
