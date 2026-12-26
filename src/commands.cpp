@@ -35,7 +35,7 @@ namespace kv {
             }
         }
 
-        void handle_get(const Command& cmd, const Keyspace& db, std::string& out) {
+        void handle_get(const Command& cmd, Keyspace& db, std::string& out) {
             if (cmd.size() != 2) {
                 write_error(out, "ERR wrong number of arguments for 'get' command");
             } else {
@@ -108,7 +108,7 @@ namespace kv {
             }
         }
 
-        void handle_exists(const Command& cmd, const Keyspace& db, std::string& out) { 
+        void handle_exists(const Command& cmd, Keyspace& db, std::string& out) { 
             if (cmd.size() < 2) {
                 write_error(out, "ERR wrong number of arguments for 'exists' command");
             } else {
@@ -123,7 +123,7 @@ namespace kv {
             }
         }
 
-        void handle_mget(const Command& cmd, const Keyspace& db, std::string& out) {
+        void handle_mget(const Command& cmd, Keyspace& db, std::string& out) {
             if (cmd.size() < 2) {
                 write_error(out, "ERR wrong number of arguments for 'mget' command");
             } else {
