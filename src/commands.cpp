@@ -11,6 +11,12 @@ namespace kv {
 
     namespace {
 
+        std::string to_upper(std::string s) {
+            std::transform(s.begin(), s.end(), s.begin(), 
+                        [](unsigned char c) { return std::toupper(c); });
+            return s;
+        }
+
         void handle_ping(const Command& cmd, std::string& out) {
             if (cmd.size() == 1) {
                 write_simple_string(out, "PONG");
@@ -44,10 +50,44 @@ namespace kv {
         void handle_set(const Command& cmd, Keyspace& db, std::string& out) {
             if (cmd.size() < 3) {
                 write_error(out, "ERR wrong number of arguments for 'set' command");
-            } else if (cmd.size() > 3) {
-                write_error(out, "ERR syntax error");
-            } else {
-                db.set(cmd[1], cmd[2]);
+                return;
+            }
+
+            bool nx = false, xx = false, get = false;
+            for (std::size_t i = 3; i < cmd.size(); ++i) {
+                const std::string com = to_upper(cmd[i]);
+                if (com == "NX" && !xx) {
+                    nx = true;
+                } else if (com == "XX" && !nx) {
+                    xx = true;
+                } else if (com == "GET") {
+                    get = true;
+                } else {
+                    write_error(out, "ERR syntax error");
+                    return;
+                }
+            }
+            
+            const std::string* old = db.get(cmd[1]);
+            const bool exists = old != nullptr;
+
+            if (get) {
+                if (old) {
+                    write_bulk_string(out, *old);
+                } else {
+                    write_null(out);
+                }
+            }
+
+            if ((nx && exists) || (xx && !exists)) {
+                if (!get) {
+                    write_null(out);
+                }
+                return;
+            }
+
+            db.set(cmd[1], cmd[2]);
+            if (!get) {
                 write_simple_string(out, "OK");
             }
         }
@@ -162,10 +202,7 @@ namespace kv {
     }
 
     void handle_command(const Command& cmd, Keyspace& db, std::string& out) {
-        const auto& command_name = cmd[0];
-        std::string upper_command_name = command_name;
-        std::transform(upper_command_name.begin(), upper_command_name.end(), upper_command_name.begin(), 
-                        [](unsigned char c) { return std::toupper(c); });
+        const std::string upper_command_name = to_upper(cmd[0]);
         if (upper_command_name == "PING") {
             handle_ping(cmd, out);
         } else if (upper_command_name == "ECHO") {

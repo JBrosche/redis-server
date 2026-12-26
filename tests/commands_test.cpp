@@ -245,3 +245,58 @@ TEST(Commands, IncrDecrWrongNumberOfArgs) {
     EXPECT_EQ(run(db, {"INCR", "a", "b"}), "-ERR wrong number of arguments for 'incr' command\r\n");
     EXPECT_EQ(run(db, {"DECR"}), "-ERR wrong number of arguments for 'decr' command\r\n");
 }
+
+TEST(Commands, SetNxOnlySetsMissingKey) {
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"SET", "a", "1", "NX"}), "+OK\r\n");
+    EXPECT_EQ(run(db, {"SET", "a", "2", "nx"}), "$-1\r\n");
+    EXPECT_EQ(run(db, {"GET", "a"}), "$1\r\n1\r\n");
+}
+
+TEST(Commands, SetXxOnlySetsExistingKey) {
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"SET", "a", "1", "XX"}), "$-1\r\n");
+    EXPECT_EQ(run(db, {"EXISTS", "a"}), ":0\r\n");
+    run(db, {"SET", "a", "1"});
+    EXPECT_EQ(run(db, {"SET", "a", "2", "xx"}), "+OK\r\n");
+    EXPECT_EQ(run(db, {"GET", "a"}), "$1\r\n2\r\n");
+}
+
+TEST(Commands, SetGetRepliesWithOldValue) {
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"SET", "a", "1", "GET"}), "$-1\r\n");
+    EXPECT_EQ(run(db, {"SET", "a", "2", "GET"}), "$1\r\n1\r\n");
+    EXPECT_EQ(run(db, {"GET", "a"}), "$1\r\n2\r\n");
+}
+
+TEST(Commands, SetNxGetRepliesOnceAndRespectsNx) {
+    kv::Keyspace db;
+    // Missing key: null (no old value), but the key is set
+    EXPECT_EQ(run(db, {"SET", "a", "1", "NX", "GET"}), "$-1\r\n");
+    EXPECT_EQ(run(db, {"GET", "a"}), "$1\r\n1\r\n");
+    // Existing key: the current value, and nothing changes
+    EXPECT_EQ(run(db, {"SET", "a", "2", "GET", "NX"}), "$1\r\n1\r\n");
+    EXPECT_EQ(run(db, {"GET", "a"}), "$1\r\n1\r\n");
+}
+
+TEST(Commands, SetXxGetRepliesOnceAndRespectsXx) {
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"SET", "a", "1", "XX", "GET"}), "$-1\r\n");
+    EXPECT_EQ(run(db, {"EXISTS", "a"}), ":0\r\n");
+    run(db, {"SET", "a", "1"});
+    EXPECT_EQ(run(db, {"SET", "a", "2", "XX", "GET"}), "$1\r\n1\r\n");
+    EXPECT_EQ(run(db, {"GET", "a"}), "$1\r\n2\r\n");
+}
+
+TEST(Commands, SetBadOptionsAreSyntaxErrorsAndDoNotSet) {
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"SET", "a", "1", "NX", "XX"}), "-ERR syntax error\r\n");
+    EXPECT_EQ(run(db, {"SET", "a", "1", "XX", "NX"}), "-ERR syntax error\r\n");
+    EXPECT_EQ(run(db, {"SET", "a", "1", "GET", "junk"}), "-ERR syntax error\r\n");
+    EXPECT_EQ(run(db, {"EXISTS", "a"}), ":0\r\n");
+}
+
+TEST(Commands, SetRepeatedOptionIsAllowed) {
+    kv::Keyspace db;
+    EXPECT_EQ(run(db, {"SET", "a", "1", "NX", "NX"}), "+OK\r\n");
+}
