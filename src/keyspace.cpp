@@ -5,8 +5,8 @@ namespace kv {
         auto it = expires_.find(key);
 
         if (it != expires_.end()) {
-            std::int64_t time_rem = it->second;
-            if (time_rem < now_ms_) {
+            std::int64_t deadline = it->second;
+            if (deadline < now_ms_) {
                 expires_.erase(it);
                 entries_.erase(key);
             }
@@ -34,6 +34,7 @@ namespace kv {
         return false;
     }
 
+    // valid until key is changed or removed
     const std::string* Keyspace::get(const std::string& key) {
         remove_if_expired(key);
 
