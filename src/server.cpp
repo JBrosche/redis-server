@@ -101,8 +101,10 @@ namespace kv {
     void Server::run() {
         constexpr int kMaxEvents = 64;
         epoll_event events[kMaxEvents]; 
+        auto last_sweep = std::chrono::steady_clock::now();
+
         while (true) {
-            int n = epoll_wait(epoll_fd_, events, kMaxEvents, -1);
+            int n = epoll_wait(epoll_fd_, events, kMaxEvents, 100);
             if (n == -1) {
                 if (errno == EINTR) {
                     continue;
@@ -128,6 +130,14 @@ namespace kv {
                         handle_write(fd);
                     }
                 }
+            }
+
+            // Clear keys 10 times a second
+            const auto now = std::chrono::steady_clock::now();
+            if (now - last_sweep >= std::chrono::milliseconds(100)) {
+                db_.set_time(unix_time_ms());
+                db_.sweep_expired(1000);
+                last_sweep = now;
             }
         }
     }

@@ -26,7 +26,7 @@ namespace kv {
 
             std::int64_t now_ms() const;
 
-            std::size_t sweep_expired(std::size_t max_buckets); // checks up to max buckets reutrns count of removed keys
+            std::size_t sweep_expired(std::size_t max_buckets); // checks up to max buckets returns count of removed keys
 
         private:
             struct Entry {

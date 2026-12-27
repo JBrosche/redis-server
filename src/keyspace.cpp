@@ -89,7 +89,7 @@ namespace kv {
     std::size_t Keyspace::sweep_expired(std::size_t max_buckets) {
         std::vector<std::string> expired;
 
-        // donb't check buckets twice
+        // don't check buckets twice
         const std::size_t count = std::min(max_buckets, expires_.bucket_count());
         for (std::size_t i = 0; i < count; ++i) {
             if (sweep_bucket_ >= expires_.bucket_count()) { // reset bucket
