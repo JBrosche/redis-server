@@ -17,6 +17,17 @@ namespace kv {
             return s;
         }
 
+        // parses s as Redis does with no spaces, leading zeroes, or '+'
+        std::optional<std::int64_t> parse_int(const std::string& s) {
+            std::int64_t number = 0;
+            auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), number);
+
+            if (ec == std::errc() && ptr == s.data() + s.size() && std::to_string(number) == s) {
+                return number;
+            }
+            return std::nullopt;
+        }
+
         void handle_ping(const Command& cmd, std::string& out) {
             if (cmd.size() == 1) {
                 write_simple_string(out, "PONG");
@@ -35,7 +46,7 @@ namespace kv {
             }
         }
 
-        void handle_get(const Command& cmd, const Keyspace& db, std::string& out) {
+        void handle_get(const Command& cmd, Keyspace& db, std::string& out) {
             if (cmd.size() != 2) {
                 write_error(out, "ERR wrong number of arguments for 'get' command");
             } else {
@@ -54,20 +65,63 @@ namespace kv {
             }
 
             bool nx = false, xx = false, get = false;
+            std::string expiry_opt; // empty if none given
+            std::string expiry_value; // text after EX, PX, EXAT, PXAT
             for (std::size_t i = 3; i < cmd.size(); ++i) {
                 const std::string com = to_upper(cmd[i]);
+                const bool takes_value = com == "EX" || com == "PX" || com == "EXAT" || com == "PXAT";
+                const bool no_conflict = expiry_opt.empty() || expiry_opt == com;
                 if (com == "NX" && !xx) {
                     nx = true;
                 } else if (com == "XX" && !nx) {
                     xx = true;
                 } else if (com == "GET") {
                     get = true;
+                } else if(takes_value && no_conflict && i + 1 < cmd.size()) {
+                    expiry_opt = com;
+                    expiry_value = cmd[i + 1];
+                    i++;
+                } else if (com == "KEEPTTL" && no_conflict) {
+                    expiry_opt = com;
                 } else {
                     write_error(out, "ERR syntax error");
                     return;
                 }
             }
             
+            std::optional<std::int64_t> deadline; // empty if no EX, PX, EXAT, PXAT
+            if(!expiry_opt.empty() && expiry_opt != "KEEPTTL") {
+                auto parsed = parse_int(expiry_value);
+                if (!parsed) {
+                    write_error(out, "ERR value is not an integer or out of range");
+                    return;
+                } 
+
+                std::int64_t when = *parsed;
+                if (when <= 0) {
+                    write_error(out, "ERR invalid expire time in 'set' command");
+                    return;
+                }
+                
+                if (expiry_opt == "EX" || expiry_opt == "EXAT") {
+                    if (when > INT64_MAX / 1000) {
+                        write_error(out, "ERR invalid expire time in 'set' command");
+                        return;
+                    }
+                    when *= 1000;
+                }
+
+                if (expiry_opt == "EX" || expiry_opt == "PX") {
+                    if (when > INT64_MAX - db.now_ms()) {
+                        write_error(out, "ERR invalid expire time in 'set' command");
+                        return;
+                    }
+                    when += db.now_ms();
+                }
+
+                deadline = when;
+            }
+
             const std::string* old = db.get(cmd[1]);
             const bool exists = old != nullptr;
 
@@ -87,7 +141,15 @@ namespace kv {
                 return;
             }
 
-            db.set(cmd[1], cmd[2]);
+            if (expiry_opt == "KEEPTTL") {
+                db.update(cmd[1], cmd[2]);
+            } else if (deadline) {
+                db.set(cmd[1], cmd[2]);
+                db.expire_at(cmd[1], *deadline);
+            } else {
+                db.set(cmd[1], cmd[2]);
+            }
+
             if (!get) {
                 write_simple_string(out, "OK");
             }
@@ -108,7 +170,7 @@ namespace kv {
             }
         }
 
-        void handle_exists(const Command& cmd, const Keyspace& db, std::string& out) { 
+        void handle_exists(const Command& cmd, Keyspace& db, std::string& out) { 
             if (cmd.size() < 2) {
                 write_error(out, "ERR wrong number of arguments for 'exists' command");
             } else {
@@ -123,7 +185,7 @@ namespace kv {
             }
         }
 
-        void handle_mget(const Command& cmd, const Keyspace& db, std::string& out) {
+        void handle_mget(const Command& cmd, Keyspace& db, std::string& out) {
             if (cmd.size() < 2) {
                 write_error(out, "ERR wrong number of arguments for 'mget' command");
             } else {
@@ -147,17 +209,6 @@ namespace kv {
                 }
                 write_simple_string(out, "OK");
             }
-        }
-
-        // parses s as Redis does with no spaces, leading zeroes, or '+'
-        std::optional<std::int64_t> parse_int(const std::string& s) {
-            std::int64_t number = 0;
-            auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), number);
-
-            if (ec == std::errc() && ptr == s.data() + s.size() && std::to_string(number) == s) {
-                return number;
-            }
-            return std::nullopt;
         }
 
         // increment or decrement, delta is either -1 or 1
@@ -186,8 +237,54 @@ namespace kv {
             }
 
             value += delta;
-            db.set(cmd[1], std::to_string(value));
+            db.update(cmd[1], std::to_string(value));
             write_integer(out, value);
+        }
+
+        void handle_ttl(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() != 2) {
+                write_error(out, "ERR wrong number of arguments for 'ttl' command");
+                return;
+            }
+            if (!db.get(cmd[1])) { // key missing
+                write_integer(out, -2);
+                return;
+            }
+            auto deadline = db.expires_at(cmd[1]); 
+            if (!deadline) { // no timeout
+                write_integer(out, -1);
+                return;
+            }
+            auto ttl = (*deadline - db.now_ms() + 500) / 1000;
+            write_integer(out, ttl);
+        }
+
+        void handle_expire(const Command& cmd, Keyspace& db, std::string& out) {
+             if (cmd.size() != 3) {
+                write_error(out, "ERR wrong number of arguments for 'expire' command");
+                return;
+            }
+
+            auto seconds = parse_int(cmd[2]);
+            if (!seconds) {
+                write_error(out, "ERR value is not an integer or out of range");
+                return;
+            }
+
+            // check seconds to ms
+            if (*seconds > INT64_MAX / 1000 || *seconds < INT64_MIN / 1000) {
+                write_error(out, "ERR invalid expire time in 'expire' command");
+                return;
+            }
+            const std::int64_t ms = *seconds * 1000;
+
+            if (ms > INT64_MAX - db.now_ms()) {
+                write_error(out, "ERR invalid expire time in 'expire' command");
+                return;
+            }
+            const std::int64_t deadline = ms + db.now_ms();
+
+            write_integer(out, db.expire_at(cmd[1], deadline) ? 1 : 0);
         }
 
         void handle_unknown_command(const Command& cmd, std::string& out) {
@@ -224,6 +321,10 @@ namespace kv {
             handle_incr_decr(cmd, db, out, 1);
         } else if (upper_command_name == "DECR") {
             handle_incr_decr(cmd, db, out, -1);
+        } else if (upper_command_name == "TTL") {
+            handle_ttl(cmd, db, out);
+        } else if (upper_command_name == "EXPIRE") {
+            handle_expire(cmd,db, out);
         } else {
             handle_unknown_command(cmd, out);
         }

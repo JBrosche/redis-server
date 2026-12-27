@@ -13,6 +13,7 @@
 #include <string_view>
 #include <sys/epoll.h>
 #include <fcntl.h>
+#include <chrono>
 
 namespace kv {
     namespace {
@@ -22,6 +23,12 @@ namespace kv {
                 return false;
             }
             return fcntl(fd, F_SETFL, flags | O_NONBLOCK) != -1;
+        }
+
+        // current Unix time in ms
+        std::int64_t unix_time_ms() {
+            using namespace std::chrono;
+            return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
         }
     }
 
@@ -94,8 +101,10 @@ namespace kv {
     void Server::run() {
         constexpr int kMaxEvents = 64;
         epoll_event events[kMaxEvents]; 
+        auto last_sweep = std::chrono::steady_clock::now();
+
         while (true) {
-            int n = epoll_wait(epoll_fd_, events, kMaxEvents, -1);
+            int n = epoll_wait(epoll_fd_, events, kMaxEvents, 100);
             if (n == -1) {
                 if (errno == EINTR) {
                     continue;
@@ -121,6 +130,14 @@ namespace kv {
                         handle_write(fd);
                     }
                 }
+            }
+
+            // Clear keys 10 times a second
+            const auto now = std::chrono::steady_clock::now();
+            if (now - last_sweep >= std::chrono::milliseconds(100)) {
+                db_.set_time(unix_time_ms());
+                db_.sweep_expired(1000);
+                last_sweep = now;
             }
         }
     }
@@ -189,6 +206,7 @@ namespace kv {
         while (true) {
             ParseResult res = client.parser.next();
             if (auto* cmd = std::get_if<Command>(&res)) {
+                db_.set_time(unix_time_ms());
                 handle_command(*cmd, db_, client.out);
             } else if (auto* err = std::get_if<ParseError>(&res)) {
                 // reply with error then close
