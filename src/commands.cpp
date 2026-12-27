@@ -123,7 +123,7 @@ namespace kv {
             }
 
             const std::string* old = db.get(cmd[1]);
-            const bool exists = old != nullptr;
+            const bool exists = db.find(cmd[1]) != nullptr;
 
             // Run before db.set
             if (get) {
@@ -177,7 +177,7 @@ namespace kv {
                 // count occurrences
                 std::int64_t count = 0;
                 for (std::size_t i = 1; i < cmd.size(); ++i) {
-                    if (db.get(cmd[i])) {
+                    if (db.find(cmd[i])) {
                         count++;
                     }
                 }
@@ -246,7 +246,7 @@ namespace kv {
                 write_error(out, "ERR wrong number of arguments for 'ttl' command");
                 return;
             }
-            if (!db.get(cmd[1])) { // key missing
+            if (!db.find(cmd[1])) { // key missing
                 write_integer(out, -2);
                 return;
             }

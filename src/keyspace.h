@@ -5,14 +5,20 @@
 #include <cstdint>
 #include <optional>
 #include <cstddef>
+#include <variant>
+#include <deque>
 
 namespace kv {
     class Keyspace {
         public:
+            using Value = std::variant<std::string, std::deque<std::string>>;
+
             void set_time(std::int64_t now_ms);
 
             // returns nullptr if key is missing, valid until key is changed or removed
             const std::string* get(const std::string& key); 
+
+            Value* find(const std::string& key);
 
             void set(const std::string& key, std::string value); // clears the timeout
 
@@ -30,7 +36,7 @@ namespace kv {
 
         private:
             struct Entry {
-                std::string value;
+                Value value;
             };
 
             void remove_if_expired(const std::string& key);
