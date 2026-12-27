@@ -1,4 +1,6 @@
 #include "keyspace.h"
+#include <vector>
+#include <algorithm>
 
 namespace kv {
     void Keyspace::remove_if_expired(const std::string& key) {
@@ -34,7 +36,6 @@ namespace kv {
         return false;
     }
 
-    // valid until key is changed or removed
     const std::string* Keyspace::get(const std::string& key) {
         remove_if_expired(key);
 
@@ -83,5 +84,32 @@ namespace kv {
         }
 
         return std::nullopt;
+    }
+
+    std::size_t Keyspace::sweep_expired(std::size_t max_buckets) {
+        std::vector<std::string> expired;
+
+        // donb't check buckets twice
+        const std::size_t count = std::min(max_buckets, expires_.bucket_count());
+        for (std::size_t i = 0; i < count; ++i) {
+            if (sweep_bucket_ >= expires_.bucket_count()) { // reset bucket
+                sweep_bucket_ = 0;
+            }
+
+            // add expired key to expired
+            for (auto it = expires_.begin(sweep_bucket_); it != expires_.end(sweep_bucket_); ++it) {
+                if (it->second < now_ms_) {
+                    expired.push_back(it->first);
+                }
+            }
+            ++sweep_bucket_;
+        }
+
+        // remove expired keys
+        for (const std::string& key : expired) {
+            remove_if_expired(key);
+        }
+
+        return expired.size();
     }
 }
