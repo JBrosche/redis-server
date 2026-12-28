@@ -397,6 +397,66 @@ namespace kv {
             }
         }
 
+        void handle_pop(const Command& cmd, Keyspace& db, std::string& out, bool front) {
+            if (cmd.size() != 2 && cmd.size() != 3) {
+                std::string lower_command_name = (front) ? "lpop" : "rpop";
+                write_error(out, "ERR wrong number of arguments for '" + lower_command_name + "' command");
+                return;
+            }
+
+            const bool has_count = cmd.size() == 3;
+            std::int64_t count = 1;
+            if (has_count) {
+                auto parsed = parse_int(cmd[2]);
+                if (!parsed || *parsed < 0) {
+                    write_error(out, "ERR value is out of range, must be positive");
+                    return;
+                }
+                count = *parsed;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+            if (!value) {
+                if (has_count) {
+                    write_null_array(out);
+                } else {
+                    write_null(out);
+                }
+                return;
+            }
+
+            auto list = std::get_if<std::deque<std::string>>(value);
+            if (!list) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            const std::int64_t size = list->size();
+            if (count >= size) {
+                count = size;
+            }
+
+            if (has_count) {
+                write_array_header(out, count);
+            }
+
+            if (front) {
+                for (std::int64_t i = 0; i < count; ++i) {
+                    write_bulk_string(out, list->front());
+                    list->pop_front();
+                }
+            } else {
+                for (std::int64_t i = 0; i < count; ++i) {
+                    write_bulk_string(out, list->back());
+                    list->pop_back();
+                }
+            }
+
+            if (list->empty()) {
+                db.del(cmd[1]);
+            }
+        }
+
         void handle_unknown_command(const Command& cmd, std::string& out) {
             std::string args = "";
             for (std::size_t i = 1; i < cmd.size() && args.size() < 128; ++i) {
@@ -443,6 +503,10 @@ namespace kv {
             handle_llen(cmd, db, out);  
         } else if (upper_command_name == "LRANGE") {
             handle_lrange(cmd, db, out);
+        } else if (upper_command_name == "LPOP") {
+            handle_pop(cmd, db, out, true);
+        } else if (upper_command_name == "RPOP") {
+            handle_pop(cmd, db, out, false);
         } else {
             handle_unknown_command(cmd, out);
         }
