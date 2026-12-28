@@ -40,4 +40,8 @@ namespace kv {
         buffer += std::to_string(count);
         buffer += "\r\n";
     }
+
+    void write_null_array(std::string& buffer) {
+        buffer += "*-1\r\n";
+    }
 }

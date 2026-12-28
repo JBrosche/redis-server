@@ -52,6 +52,8 @@ namespace kv {
             } else {
                 if(const std::string* res = db.get(cmd[1])) {
                     write_bulk_string(out, *res);
+                } else if (db.find(cmd[1])) {
+                    write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
                 } else {
                     write_null(out);
                 }
@@ -123,7 +125,12 @@ namespace kv {
             }
 
             const std::string* old = db.get(cmd[1]);
-            const bool exists = old != nullptr;
+            const bool exists = db.find(cmd[1]) != nullptr;
+
+            if (get && exists && !old) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
 
             // Run before db.set
             if (get) {
@@ -177,7 +184,7 @@ namespace kv {
                 // count occurrences
                 std::int64_t count = 0;
                 for (std::size_t i = 1; i < cmd.size(); ++i) {
-                    if (db.get(cmd[i])) {
+                    if (db.find(cmd[i])) {
                         count++;
                     }
                 }
@@ -227,6 +234,9 @@ namespace kv {
                     return;
                 }
                 value = *parsed;
+            } else if (db.find(cmd[1])) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
             }
 
             // Check for overflow
@@ -246,7 +256,7 @@ namespace kv {
                 write_error(out, "ERR wrong number of arguments for 'ttl' command");
                 return;
             }
-            if (!db.get(cmd[1])) { // key missing
+            if (!db.find(cmd[1])) { // key missing
                 write_integer(out, -2);
                 return;
             }
@@ -287,6 +297,287 @@ namespace kv {
             write_integer(out, db.expire_at(cmd[1], deadline) ? 1 : 0);
         }
 
+        void handle_push(const Command& cmd, Keyspace& db, std::string& out, bool front) {
+            if (cmd.size() < 3) {
+                std::string lower_command_name = (front) ? "lpush" : "rpush";
+                write_error(out, "ERR wrong number of arguments for '" + lower_command_name + "' command");
+                return;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+
+            if (!value) {
+                db.set(cmd[1], std::deque<std::string>{});
+                value = db.find(cmd[1]);
+            }
+
+            auto list = std::get_if<std::deque<std::string>>(value);
+            if (!list) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            if (front) {
+                for (std::size_t i = 2; i < cmd.size(); ++i) {
+                    list->push_front(cmd[i]);
+                }
+            } else {
+                for (std::size_t i = 2; i < cmd.size(); ++i) {
+                    list->push_back(cmd[i]);
+                }
+            }
+
+            write_integer(out, list->size());
+        }
+
+        void handle_llen(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() != 2) {
+                write_error(out, "ERR wrong number of arguments for 'llen' command");
+                return;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+            if (!value) {
+                write_integer(out, 0);
+                return;
+            }
+
+            auto list = std::get_if<std::deque<std::string>>(value);
+            if (!list) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            write_integer(out, list->size());
+        }
+
+        void handle_lrange(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() != 4) {
+                write_error(out, "ERR wrong number of arguments for 'lrange' command");
+                return;
+            }
+
+            auto start = parse_int(cmd[2]);
+            if (!start) {
+                write_error(out, "ERR value is not an integer or out of range");
+                return;
+            }
+            auto end = parse_int(cmd[3]);
+            if (!end) {
+                write_error(out, "ERR value is not an integer or out of range");
+                return;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+            if (!value) {
+                write_array_header(out, 0);
+                return;
+            }
+
+            auto list = std::get_if<std::deque<std::string>>(value);
+            if (!list) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            const std::int64_t size = list->size();
+            std::int64_t first = *start;
+            std::int64_t last = *end;
+
+            if (first < 0) {
+                first += size;
+            }
+            if (last < 0) {
+                last += size;
+            }
+            if (first < 0) {
+                first = 0;
+            }
+            if (first > last || first >= size) {
+                write_array_header(out, 0);
+                return;
+            }
+            if (last >= size) {
+                last = size - 1;
+            }
+
+            write_array_header(out, last - first + 1);
+            for (int64_t i = first; i <= last; ++i) {
+                write_bulk_string(out, (*list)[i]);
+            }
+        }
+
+        void handle_pop(const Command& cmd, Keyspace& db, std::string& out, bool front) {
+            if (cmd.size() != 2 && cmd.size() != 3) {
+                std::string lower_command_name = (front) ? "lpop" : "rpop";
+                write_error(out, "ERR wrong number of arguments for '" + lower_command_name + "' command");
+                return;
+            }
+
+            const bool has_count = cmd.size() == 3;
+            std::int64_t count = 1;
+            if (has_count) {
+                auto parsed = parse_int(cmd[2]);
+                if (!parsed || *parsed < 0) {
+                    write_error(out, "ERR value is out of range, must be positive");
+                    return;
+                }
+                count = *parsed;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+            if (!value) {
+                if (has_count) {
+                    write_null_array(out);
+                } else {
+                    write_null(out);
+                }
+                return;
+            }
+
+            auto list = std::get_if<std::deque<std::string>>(value);
+            if (!list) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            const std::int64_t size = list->size();
+            if (count >= size) {
+                count = size;
+            }
+
+            if (has_count) {
+                write_array_header(out, count);
+            }
+
+            if (front) {
+                for (std::int64_t i = 0; i < count; ++i) {
+                    write_bulk_string(out, list->front());
+                    list->pop_front();
+                }
+            } else {
+                for (std::int64_t i = 0; i < count; ++i) {
+                    write_bulk_string(out, list->back());
+                    list->pop_back();
+                }
+            }
+
+            if (list->empty()) {
+                db.del(cmd[1]);
+            }
+        }
+
+        void handle_hset(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() < 4 || cmd.size() % 2 == 1) {
+                write_error(out, "ERR wrong number of arguments for 'hset' command");
+                return;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+            if (!value) {
+                db.set(cmd[1], std::unordered_map<std::string, std::string>{});
+                value = db.find(cmd[1]);
+            }
+
+            auto hash = std::get_if<std::unordered_map<std::string, std::string>>(value);
+            if (!hash) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            std::int64_t added = 0;
+            for (std::size_t i = 2; i < cmd.size(); i += 2) {
+                auto result = hash->insert_or_assign(cmd[i], cmd[i + 1]);
+                if (result.second) {
+                    ++added;
+                }
+            }
+
+            write_integer(out, added);
+        }
+
+        void handle_hget(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() != 3) {
+                write_error(out, "ERR wrong number of arguments for 'hget' command");
+                return;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+            if (!value) {
+                write_null(out);
+                return;
+            }
+
+            auto hash = std::get_if<std::unordered_map<std::string, std::string>>(value);
+            if (!hash) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            auto it = hash->find(cmd[2]);
+            if (it == hash->end()) {
+                write_null(out);
+                return;
+            }
+            write_bulk_string(out, it->second);
+        }
+
+        void handle_hdel(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() < 3) {
+                write_error(out, "ERR wrong number of arguments for 'hdel' command");
+                return;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+            if (!value) {
+                write_integer(out, 0);
+                return;
+            }
+
+            auto hash = std::get_if<std::unordered_map<std::string, std::string>>(value);
+            if (!hash) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            std::int64_t count = 0;
+            for (std::size_t i = 2; i < cmd.size(); ++i) {
+                count += hash->erase(cmd[i]);
+            }
+
+            if (hash->empty()) {
+                db.del(cmd[1]);
+            }
+
+            write_integer(out, count);
+        }
+
+        void handle_hgetall(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() != 2) {
+                write_error(out, "ERR wrong number of arguments for 'hgetall' command");
+                return;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+            if (!value) {
+                write_array_header(out, 0);
+                return;
+            }
+
+            auto hash = std::get_if<std::unordered_map<std::string, std::string>>(value);
+            if (!hash) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            std::size_t count = hash->size() * 2;
+            write_array_header(out, count);
+            for (const auto& [field, val] : *hash) {
+                write_bulk_string(out, field);
+                write_bulk_string(out, val);
+            }
+        }
+
         void handle_unknown_command(const Command& cmd, std::string& out) {
             std::string args = "";
             for (std::size_t i = 1; i < cmd.size() && args.size() < 128; ++i) {
@@ -325,6 +616,26 @@ namespace kv {
             handle_ttl(cmd, db, out);
         } else if (upper_command_name == "EXPIRE") {
             handle_expire(cmd,db, out);
+        } else if (upper_command_name == "LPUSH") {
+            handle_push(cmd, db, out, true);
+        } else if (upper_command_name == "RPUSH") {
+            handle_push(cmd, db, out, false);
+        } else if (upper_command_name == "LLEN") {
+            handle_llen(cmd, db, out);  
+        } else if (upper_command_name == "LRANGE") {
+            handle_lrange(cmd, db, out);
+        } else if (upper_command_name == "LPOP") {
+            handle_pop(cmd, db, out, true);
+        } else if (upper_command_name == "RPOP") {
+            handle_pop(cmd, db, out, false);
+        } else if (upper_command_name == "HSET") {
+            handle_hset(cmd, db, out);
+        } else if (upper_command_name == "HGET") {
+            handle_hget(cmd, db, out);
+        } else if (upper_command_name == "HDEL") {
+            handle_hdel(cmd, db, out);
+        } else if (upper_command_name == "HGETALL") {
+            handle_hgetall(cmd, db, out);
         } else {
             handle_unknown_command(cmd, out);
         }

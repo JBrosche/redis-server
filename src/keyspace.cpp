@@ -37,6 +37,16 @@ namespace kv {
     }
 
     const std::string* Keyspace::get(const std::string& key) {
+        auto value = find(key);
+
+        if (!value) {
+            return nullptr;
+        }
+
+        return std::get_if<std::string>(value);
+    }
+
+    Keyspace::Value* Keyspace::find(const std::string& key) {
         remove_if_expired(key);
 
         auto it = entries_.find(key);
@@ -48,7 +58,7 @@ namespace kv {
         return nullptr;
     }
 
-    void Keyspace::set(const std::string& key, std::string value) {
+    void Keyspace::set(const std::string& key, Value value) {
         entries_[key].value = std::move(value);
         expires_.erase(key); // clear expiration
     }
