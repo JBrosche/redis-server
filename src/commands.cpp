@@ -467,6 +467,117 @@ namespace kv {
             }
         }
 
+        void handle_hset(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() < 4 || cmd.size() % 2 == 1) {
+                write_error(out, "ERR wrong number of arguments for 'hset' command");
+                return;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+            if (!value) {
+                db.set(cmd[1], std::unordered_map<std::string, std::string>{});
+                value = db.find(cmd[1]);
+            }
+
+            auto hash = std::get_if<std::unordered_map<std::string, std::string>>(value);
+            if (!hash) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            std::int64_t added = 0;
+            for (std::size_t i = 2; i < cmd.size(); i += 2) {
+                auto result = hash->insert_or_assign(cmd[i], cmd[i + 1]);
+                if (result.second) {
+                    ++added;
+                }
+            }
+
+            write_integer(out, added);
+        }
+
+        void handle_hget(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() != 3) {
+                write_error(out, "ERR wrong number of arguments for 'hget' command");
+                return;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+            if (!value) {
+                write_null(out);
+                return;
+            }
+
+            auto hash = std::get_if<std::unordered_map<std::string, std::string>>(value);
+            if (!hash) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            auto it = hash->find(cmd[2]);
+            if (it == hash->end()) {
+                write_null(out);
+                return;
+            }
+            write_bulk_string(out, it->second);
+        }
+
+        void handle_hdel(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() < 3) {
+                write_error(out, "ERR wrong number of arguments for 'hdel' command");
+                return;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+            if (!value) {
+                write_integer(out, 0);
+                return;
+            }
+
+            auto hash = std::get_if<std::unordered_map<std::string, std::string>>(value);
+            if (!hash) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            std::int64_t count = 0;
+            for (std::size_t i = 2; i < cmd.size(); ++i) {
+                count += hash->erase(cmd[i]);
+            }
+
+            if (hash->empty()) {
+                db.del(cmd[1]);
+            }
+
+            write_integer(out, count);
+        }
+
+        void handle_hgetall(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() != 2) {
+                write_error(out, "ERR wrong number of arguments for 'hgetall' command");
+                return;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+            if (!value) {
+                write_array_header(out, 0);
+                return;
+            }
+
+            auto hash = std::get_if<std::unordered_map<std::string, std::string>>(value);
+            if (!hash) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            std::size_t count = hash->size() * 2;
+            write_array_header(out, count);
+            for (const auto& [field, val] : *hash) {
+                write_bulk_string(out, field);
+                write_bulk_string(out, val);
+            }
+        }
+
         void handle_unknown_command(const Command& cmd, std::string& out) {
             std::string args = "";
             for (std::size_t i = 1; i < cmd.size() && args.size() < 128; ++i) {
@@ -517,6 +628,14 @@ namespace kv {
             handle_pop(cmd, db, out, true);
         } else if (upper_command_name == "RPOP") {
             handle_pop(cmd, db, out, false);
+        } else if (upper_command_name == "HSET") {
+            handle_hset(cmd, db, out);
+        } else if (upper_command_name == "HGET") {
+            handle_hget(cmd, db, out);
+        } else if (upper_command_name == "HDEL") {
+            handle_hdel(cmd, db, out);
+        } else if (upper_command_name == "HGETALL") {
+            handle_hgetall(cmd, db, out);
         } else {
             handle_unknown_command(cmd, out);
         }

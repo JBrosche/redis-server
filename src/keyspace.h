@@ -11,7 +11,7 @@
 namespace kv {
     class Keyspace {
         public:
-            using Value = std::variant<std::string, std::deque<std::string>>;
+            using Value = std::variant<std::string, std::deque<std::string>, std::unordered_map<std::string, std::string>>;
 
             void set_time(std::int64_t now_ms);
 

@@ -25,7 +25,7 @@ add_executable(unit_tests tests/sanity_test.cpp tests/resp_parser_test.cpp
                 tests/resp_writer_test.cpp tests/commands_test.cpp tests/keyspace_test.cpp
                 tests/keyspace_expiry_test.cpp tests/expiry_commands_test.cpp
                 tests/set_expiry_test.cpp tests/keyspace_sweep_test.cpp
-                tests/list_commands_test.cpp)
+                tests/list_commands_test.cpp tests/hash_commands_test.cpp)
 target_link_libraries(unit_tests PRIVATE kv_core GTest::gtest_main)
 include(GoogleTest)
 gtest_discover_tests(unit_tests)
