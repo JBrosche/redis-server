@@ -20,7 +20,7 @@ namespace kv {
 
             Value* find(const std::string& key);
 
-            void set(const std::string& key, std::string value); // clears the timeout
+            void set(const std::string& key, Value value); // clears the timeout
 
             void update(const std::string& key, std::string value); // keeps the timeout
 

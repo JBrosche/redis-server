@@ -287,6 +287,116 @@ namespace kv {
             write_integer(out, db.expire_at(cmd[1], deadline) ? 1 : 0);
         }
 
+        void handle_push(const Command& cmd, Keyspace& db, std::string& out, bool front) {
+            if (cmd.size() < 3) {
+                std::string lower_command_name = (front) ? "lpush" : "rpush";
+                write_error(out, "ERR wrong number of arguments for '" + lower_command_name + "' command");
+                return;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+
+            if (!value) {
+                db.set(cmd[1], std::deque<std::string>{});
+                value = db.find(cmd[1]);
+            }
+
+            auto list = std::get_if<std::deque<std::string>>(value);
+            if (!list) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            if (front) {
+                for (std::size_t i = 2; i < cmd.size(); ++i) {
+                    list->push_front(cmd[i]);
+                }
+            } else {
+                for (std::size_t i = 2; i < cmd.size(); ++i) {
+                    list->push_back(cmd[i]);
+                }
+            }
+
+            write_integer(out, list->size());
+        }
+
+        void handle_llen(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() != 2) {
+                write_error(out, "ERR wrong number of arguments for 'llen' command");
+                return;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+            if (!value) {
+                write_integer(out, 0);
+                return;
+            }
+
+            auto list = std::get_if<std::deque<std::string>>(value);
+            if (!list) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            write_integer(out, list->size());
+        }
+
+        void handle_lrange(const Command& cmd, Keyspace& db, std::string& out) {
+            if (cmd.size() != 4) {
+                write_error(out, "ERR wrong number of arguments for 'lrange' command");
+                return;
+            }
+
+            auto start = parse_int(cmd[2]);
+            if (!start) {
+                write_error(out, "ERR value is not an integer or out of range");
+                return;
+            }
+            auto end = parse_int(cmd[3]);
+            if (!end) {
+                write_error(out, "ERR value is not an integer or out of range");
+                return;
+            }
+
+            Keyspace::Value* value = db.find(cmd[1]);
+            if (!value) {
+                write_array_header(out, 0);
+                return;
+            }
+
+            auto list = std::get_if<std::deque<std::string>>(value);
+            if (!list) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
+
+            const std::int64_t size = list->size();
+            std::int64_t first = *start;
+            std::int64_t last = *end;
+
+            if (first < 0) {
+                first += size;
+            }
+            if (last < 0) {
+                last += size;
+            }
+            if (first < 0) {
+                first = 0;
+            }
+            if (first > last || first >= size) {
+                write_array_header(out, 0);
+                return;
+            }
+            if (last >= size) {
+                last = size - 1;
+            }
+
+            write_array_header(out, last - first + 1);
+            for (int64_t i = first; i <= last; ++i) {
+                write_bulk_string(out, (*list)[i]);
+            }
+        }
+
         void handle_unknown_command(const Command& cmd, std::string& out) {
             std::string args = "";
             for (std::size_t i = 1; i < cmd.size() && args.size() < 128; ++i) {
@@ -325,6 +435,14 @@ namespace kv {
             handle_ttl(cmd, db, out);
         } else if (upper_command_name == "EXPIRE") {
             handle_expire(cmd,db, out);
+        } else if (upper_command_name == "LPUSH") {
+            handle_push(cmd, db, out, true);
+        } else if (upper_command_name == "RPUSH") {
+            handle_push(cmd, db, out, false);
+        } else if (upper_command_name == "LLEN") {
+            handle_llen(cmd, db, out);  
+        } else if (upper_command_name == "LRANGE") {
+            handle_lrange(cmd, db, out);
         } else {
             handle_unknown_command(cmd, out);
         }

@@ -58,7 +58,7 @@ namespace kv {
         return nullptr;
     }
 
-    void Keyspace::set(const std::string& key, std::string value) {
+    void Keyspace::set(const std::string& key, Value value) {
         entries_[key].value = std::move(value);
         expires_.erase(key); // clear expiration
     }
