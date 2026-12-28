@@ -52,6 +52,8 @@ namespace kv {
             } else {
                 if(const std::string* res = db.get(cmd[1])) {
                     write_bulk_string(out, *res);
+                } else if (db.find(cmd[1])) {
+                    write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
                 } else {
                     write_null(out);
                 }
@@ -124,6 +126,11 @@ namespace kv {
 
             const std::string* old = db.get(cmd[1]);
             const bool exists = db.find(cmd[1]) != nullptr;
+
+            if (get && exists && !old) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
+            }
 
             // Run before db.set
             if (get) {
@@ -227,6 +234,9 @@ namespace kv {
                     return;
                 }
                 value = *parsed;
+            } else if (db.find(cmd[1])) {
+                write_error(out, "WRONGTYPE Operation against a key holding the wrong kind of value");
+                return;
             }
 
             // Check for overflow
