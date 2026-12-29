@@ -579,14 +579,20 @@ namespace kv {
         }
 
         void handle_unknown_command(const Command& cmd, std::string& out) {
-            std::string args = "";
+            std::string args = "";     
             for (std::size_t i = 1; i < cmd.size() && args.size() < 128; ++i) {
                 size_t room = 128 - args.size();
                 args += "'";
-                args += cmd[i].substr(0, room);
+                std::size_t zero_byte = cmd[i].find('\0');
+                args += cmd[i].substr(0, std::min(room, zero_byte));
                 args += "' ";
             }
-            write_error(out, "ERR unknown command '" + cmd[0].substr(0, 128) + "', with args beginning with: " + args);
+            const std::size_t name_end = std::min<std::size_t>(128, cmd[0].find('\0'));
+            std::string message = "ERR unknown command '" + cmd[0].substr(0, name_end) + "'";
+            if (cmd.size() > 1) {
+                message += ", with args beginning with: " + args;
+            }
+            write_error(out, message);
         }
     }
 
