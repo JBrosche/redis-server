@@ -56,7 +56,7 @@ TEST(Commands, EchoWithSpace) {
 
 TEST(Commands, UnknownCommandNoArgs) {
     kv::Keyspace db;
-    EXPECT_EQ(run(db, {"wrong"}), "-ERR unknown command 'wrong', with args beginning with: \r\n");
+    EXPECT_EQ(run(db, {"wrong"}), "-ERR unknown command 'wrong'\r\n");
 }
 
 TEST(Commands, UnknownCommandWithArgs) {
